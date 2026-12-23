@@ -47,6 +47,44 @@ class Test(unittest.TestCase):
         self.assertIn('<button data-f="A">A <small>2</small></button>', s)
         self.assertNotIn('data-f="Girne"', s)
 
+class Bant(unittest.TestCase):
+    ECZ = ('<div class="x">\n G&#220;ZELYURT BÖLGESİ\n</div><article><h1>IŞIL <b></b>\n ECZANESİ<td>{gun} (Çarşamba)</td><td>08:00 - 00:00</td>'
+           '<a href="tel:(0392) 714 20 00">\n(0392) 714 20 00</a><a href="tel:"> </a><td>Lala <Sok. No: 1</td>'
+           '<a href="/PharmacyDetail.aspx?lang=tr&pdp=62">KONUM VE DETAYLI BİLGİ</a></h1></article>').replace("<b></b>\n", "").replace("Lala <Sok", "Lala Sok")
+    DOVIZ = '{"exra":{"update_time":"2026-12-23 11:15:12"},"gise":{"kur":{"usd_alis":"51.38","usd_satis":"51.65","eur_alis":"54.90","eur_satis":"55.25","gbp_alis":"65.65","gbp_satis":"66.00"}}}'
+
+    def test_eczane(self):
+        e = build.eczane_oku(self.ECZ.replace("{gun}", "23.12.2026"), "https://kteb.org/dp/", SIMDI)
+        self.assertEqual(e["liste"], [{"bolge": "Güzelyurt", "ad": "Işıl Eczanesi", "saat": "08:00 - 00:00", "tel": ["(0392) 714 20 00"],
+                                       "adres": "Lala Sok. No: 1", "konum": "https://kteb.org/PharmacyDetail.aspx?lang=tr&pdp=62"}])
+        with self.assertRaises(ValueError):  # dünkü liste kabul edilmez
+            build.eczane_oku(self.ECZ.replace("{gun}", "22.12.2026"), "https://kteb.org/dp/", SIMDI)
+        with self.assertRaises(ValueError):
+            build.eczane_oku("<p>bakım</p>", "https://kteb.org/dp/", SIMDI)
+
+    def test_doviz(self):
+        self.assertEqual(build.doviz_oku(self.DOVIZ, "", SIMDI)["kur"]["USD"], [51.38, 51.65])
+        with self.assertRaises(ValueError):
+            build.doviz_oku(self.DOVIZ.replace("51.38", "0"), "", SIMDI)
+
+    def test_kaynak_bozulursa_son_kayit(self):
+        from unittest import mock
+        cfg = {"bant": {"eczane": "https://e.test/", "doviz": "https://d.test/"}}
+        sayfa = {"https://e.test/": self.ECZ.replace("{gun}", "23.12.2026").encode(), "https://d.test/": self.DOVIZ.encode()}
+        with tempfile.TemporaryDirectory() as d:
+            dosya = Path(d) / "veri" / "bant.json"
+            with mock.patch.object(build, "indir", side_effect=sayfa.__getitem__):
+                self.assertEqual(set(build.bant_topla(cfg, dosya, SIMDI)[0]), {"eczane", "doviz"})
+            with mock.patch.object(build, "indir", side_effect=OSError("yok")):
+                self.assertEqual(set(build.bant_topla(cfg, dosya, SIMDI)[0]), {"eczane", "doviz"})
+                bant, durum = build.bant_topla(cfg, dosya, SIMDI + timedelta(days=1))
+                self.assertEqual(set(bant), {"doviz"})  # ertesi gün eski eczane listesi gösterilmez
+                self.assertTrue(all(x.startswith("HATA") for x in durum))
+                self.assertEqual(build.bant_topla(cfg, dosya, SIMDI + timedelta(days=9))[0], {})
+        self.assertEqual(build.bant_html({}), "")
+        self.assertNotIn("<b>x", build.eczane_html({"eczane": {"gun": "2026-12-23", "liste": [{"bolge": "A", "ad": "<b>x", "saat": "1", "tel": [], "adres": "", "konum": "https://k.test/"}]}})[1])
+        self.assertEqual(build.eczane_html({}), ("", ""))
+
 class Resim(unittest.TestCase):
     def test_rss_resmi(self):
         def r(ic):
