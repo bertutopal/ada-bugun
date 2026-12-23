@@ -15,7 +15,7 @@ adresi `config.json` içindeki `feed` alanına yaz. RSS'i olmayan kaynaktan izin
 1. GitHub'da herkese açık bir depo aç ve bu klasörün tamamını (`.github` dahil) yükle.
 2. Settings > Pages > Source: **GitHub Actions**.
 3. Actions sekmesinden "Siteyi güncelle"yi çalıştır. Sonra yaklaşık 5 dakikada bir kendisi yenilenir
-   (zamanlanmış çalışmalar gecikebilir).
+   (her güncelleme bir sonrakini başlatır, zamanlayıcı yedektir). Durdurmak için: Actions > Siteyi güncelle > ... > Disable workflow.
 
 ## RSS'i olmayan kaynaklar
 - `haber_deseni` yazılı kaynaklarda (Kıbrıs Postası, Haber Kıbrıs, TAK) program ana sayfadaki haber bağlantılarını bulur ve yalnız
