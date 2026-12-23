@@ -2,6 +2,7 @@
   "site_adi": "Ada Bugün",
   "slogan": "Bugün seni ne etkiliyor?",
   "ozet_goster": true,
+  "resim_goster": true,
   "ozet_uzunlugu": 280,
   "saat_penceresi": 48,
   "benzerlik_esigi": 0.4,
@@ -19,7 +20,8 @@
     {
       "ad": "Havadis",
       "site": "https://www.havadiskibris.com/",
-      "feed": "https://www.havadiskibris.com/feed/"
+      "feed": "https://www.havadiskibris.com/feed/",
+      "resim_deseni": "<a class=\"post-image[^>]*? href=\"([^\"]+\\.(?:jpe?g|png|webp))\""
     },
     {
       "ad": "Kıbrıs Gazetesi",
@@ -55,6 +57,7 @@
         "zaman": "news-details-publish-date",
         "metin": "bulk-content"
       },
+      "resim_deseni": "src=\"([^\"]*/upload/news/[^\"]+)\"",
       "ozetten_sil": "^[^:]{0,60}\\(TAK\\)\\s*:\\s*|İçeriğin devamı için abone olmanız gerekmektedir\\.?"
     },
     {

@@ -7,17 +7,19 @@
 <link rel="stylesheet" href="stil.css">
 </head>
 <body>
-<main>
-<header><h1>{{AD}}</h1><p>{{SLOGAN}} · Güncelleme: {{ZAMAN}}</p></header>
+<header class="tepe"><div><h1>{{AD}}</h1><p>{{SLOGAN}} · Güncelleme: {{ZAMAN}}</p></div></header>
+<div class="duzen">
 <nav aria-label="Filtre">
 <button data-f="" aria-pressed="true">Tümü</button>{{KAYNAKLAR}}<button data-f="uyari">⚠ Uyarılar</button>
 </nav>
+<main>
 {{DUYURU}}
 <section data-k="">{{HABERLER}}</section>
 {{KAYNAK_HABERLERI}}
 <p id="bos" hidden>Bu filtrede haber yok.</p>
-<footer>Başlık ve özetler kaynaklarına aittir.</footer>
+<footer>Başlık, özet ve fotoğraflar kaynaklarına aittir.</footer>
 </main>
+</div>
 <script>
 const dugmeler=[...document.querySelectorAll("button[data-f]")];
 function sec(f){
@@ -30,7 +32,7 @@ function sec(f){
   dugmeler.forEach(d=>d.setAttribute("aria-pressed",d.dataset.f===f));
   try{localStorage.setItem("filtre",f)}catch(e){}
 }
-dugmeler.forEach(d=>d.onclick=()=>sec(d.dataset.f));
+dugmeler.forEach(d=>d.onclick=()=>{sec(d.dataset.f);scrollTo(0,0)});
 try{const f=localStorage.getItem("filtre");if(f)sec(f)}catch(e){}
 </script>
 </body>

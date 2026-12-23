@@ -34,6 +34,8 @@ adresi `config.json` içindeki `feed` alanına yaz. RSS'i olmayan kaynaktan izin
 
 ## Ayarlar
 - `ozet_goster`: haber sayfalarında kaynağın RSS özetini gösterir (`false` yaparsan yalnız başlık ve bağlantı kalır).
+- `resim_goster`: haber fotoğraflarını gösterir (`false` yaparsan hiç gösterilmez). Fotoğraflar kopyalanmaz, kaynağın
+  sitesinden yüklenir. RSS'te fotoğraf yoksa haber sayfası bir kez açılıp paylaşım görseli alınır.
 - `ozet_uzunlugu`: özet en fazla kaç karakter olsun.
 - `saat_penceresi`: haberler ve sayfaları kaç saat sitede kalsın.
 - `benzerlik_esigi`: yanlış haberler birleşiyorsa yükselt, aynı haber ayrı kalıyorsa düşür.

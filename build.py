@@ -2,12 +2,13 @@
 """RSS beslemelerini ve RSS'i olmayan sitelerin haber sayfalarını okur, haberleri gruplar ve statik siteyi public/ içine yazar."""
 import hashlib, json, os, re, html, shutil, sys, time, urllib.error, urllib.request, urllib.robotparser
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 KOK = Path(__file__).parent
@@ -66,6 +67,28 @@ def uyari_turu(baslik):
 
 def guvenli_url(u):
     return urlparse(u).scheme in ("http", "https")
+
+def resim_adresi(adres, taban=""):
+    """Boşluk ve Türkçe harf içeren adresleri düzeltir; geçersizse "" döner."""
+    adres = html.unescape(adres or "").strip()
+    if not adres:
+        return ""
+    u = quote(urljoin(taban, adres), safe="%/:=&?~#+!$,;'@()*[]")
+    return re.sub(r"^http:", "https:", u) if guvenli_url(u) else ""
+
+def rss_resmi(e, link):
+    """RSS öğesindeki fotoğraf: önce enclosure/media etiketleri, sonra metindeki ilk <img>. Yoksa None."""
+    metin = ""
+    for c in e.iter():
+        ad = c.tag.rsplit("}", 1)[-1]
+        tur = c.get("type") or c.get("medium") or ""
+        if ad == "thumbnail" and c.get("url") or ad in ("enclosure", "content") and c.get("url") and (
+                tur.startswith("image") or re.search(r"\.(jpe?g|png|webp)(\?|$)", c.get("url"), re.I)):
+            return resim_adresi(c.get("url"), link) or None
+        if ad in ("description", "encoded", "content", "summary"):
+            metin += c.text or ""
+    m = re.search(r"""<img\b[^>]*?\ssrc=["']([^"']+)""", metin, re.I)
+    return (resim_adresi(m[1], link) or None) if m else None
 
 ANAHTARLAR = {}  # alan adı -> (başlık adı, değer): kaynağın bize verdiği erişim anahtarı
 
@@ -148,7 +171,7 @@ def oku(xml, kaynak):
         link = a.get("link", "")
         zaman = tarih(a.get("pubDate") or a.get("published") or a.get("updated") or a.get("date"))
         if baslik and zaman and guvenli_url(link):
-            sonuc.append({"baslik": baslik, "link": link, "zaman": zaman, "kaynak": kaynak,
+            sonuc.append({"baslik": baslik, "link": link, "zaman": zaman, "kaynak": kaynak, "resim": rss_resmi(e, link),
                           "ozet": kisalt(ozet_temizle(a.get("description") or a.get("summary") or "", " ".join(baslik.split())), 600)})
     return sonuc
 
@@ -187,6 +210,11 @@ class HaberSayfasi(HTMLParser):
         if self.acik and not self.gizli:
             self.kutu[self.acik[0]] += d
 
+def sayfa_resmi(p, metin, link, k):
+    if k.get("resim_deseni") and (m := re.search(k["resim_deseni"], metin)):
+        return resim_adresi(m[1], link)
+    return resim_adresi(p.meta.get("og:image") or p.meta.get("twitter:image"), link)
+
 def haber_sayfasi_oku(metin, link, k):
     """Önce paylaşım etiketlerine, yoksa config'deki baslik/zaman/metin sınıflarına bakar."""
     s = k.get("siniflar", {})
@@ -204,7 +232,8 @@ def haber_sayfasi_oku(metin, link, k):
     ozet = " ".join((p.meta.get("og:description") or p.meta.get("description") or "").split()) or kutu("metin")
     if k.get("ozetten_sil"):
         ozet = re.sub(k["ozetten_sil"], "", ozet).strip()
-    return {"baslik": baslik, "link": link, "zaman": zaman, "kaynak": k["ad"], "ozet": kisalt(ozet, 600)}
+    return {"baslik": baslik, "link": link, "zaman": zaman, "kaynak": k["ad"], "ozet": kisalt(ozet, 600),
+            "resim": sayfa_resmi(p, metin, link, k)}
 
 def sayfadan_topla(k, gorulen, bekle=1.0):
     """Ana sayfadaki haber bağlantılarını bulur, yalnızca daha önce açılmamış olanları açar."""
@@ -241,34 +270,66 @@ def sayfadan_topla(k, gorulen, bekle=1.0):
         raise ValueError(f"{bozuk} haber sayfası okunamadı; site tasarımı değişmiş olabilir")
     return yeni
 
+def kaynak_oku(k, gorulen, bekle):
+    """Tek kaynağı okur: (haberler, durum satırı)."""
+    if not k.get("aktif", True):
+        return [], f"KAPALI {k['ad']}: {k.get('not', '')}"
+    try:
+        if deger := os.environ.get(k.get("anahtar_env", ""), "").strip():
+            ANAHTARLAR[urlparse(k["site"]).netloc] = (k["anahtar_basligi"], deger)
+        adres = k.get("feed")
+        if not adres and (k.get("once_rss") or not k.get("haber_deseni")):
+            adres = feed_bul(k["site"])
+        if not adres and k.get("haber_deseni"):
+            yeni = sayfadan_topla(k, gorulen, bekle)
+        else:
+            if not adres:
+                raise ValueError("RSS adresi bulunamadı, config.json içine elle yazın")
+            yeni = oku(indir(adres), k["ad"])
+        return yeni, f"OK    {k['ad']}: {len(yeni)} haber"
+    except urllib.error.HTTPError as e:
+        return [], f"HATA  {k['ad']}: " + (f"site programın erişimine izin vermiyor ({e.code})" if e.code in (401, 403, 429) else str(e))
+    except Exception as e:  # bir kaynak bozulursa site yine üretilsin
+        return [], f"HATA  {k['ad']}: {e}"
+
 def topla(cfg, gorulen=None, bekle=1.0):
+    """Kaynaklar aynı anda okunur; her sitenin kendi sayfaları yine sırayla ve aralıklı açılır."""
     gorulen = {} if gorulen is None else gorulen
-    haberler, durum = [], []
-    for k in cfg["kaynaklar"]:
-        if not k.get("aktif", True):
-            durum.append(f"KAPALI {k['ad']}: {k.get('not', '')}")
-            continue
-        try:
-            if deger := os.environ.get(k.get("anahtar_env", ""), "").strip():
-                ANAHTARLAR[urlparse(k["site"]).netloc] = (k["anahtar_basligi"], deger)
-            adres = k.get("feed")
-            if not adres and (k.get("once_rss") or not k.get("haber_deseni")):
-                adres = feed_bul(k["site"])
-            if not adres and k.get("haber_deseni"):
-                yeni = sayfadan_topla(k, gorulen, bekle)
-            else:
-                if not adres:
-                    raise ValueError("RSS adresi bulunamadı, config.json içine elle yazın")
-                yeni = oku(indir(adres), k["ad"])
-            haberler += yeni
-            durum.append(f"OK    {k['ad']}: {len(yeni)} haber")
-        except urllib.error.HTTPError as e:
-            durum.append(f"HATA  {k['ad']}: " + (f"site programın erişimine izin vermiyor ({e.code})" if e.code in (401, 403, 429) else str(e)))
-        except Exception as e:  # bir kaynak bozulursa site yine üretilsin
-            durum.append(f"HATA  {k['ad']}: {e}")
-    return haberler, durum
+    with ThreadPoolExecutor(max_workers=max(1, len(cfg["kaynaklar"]))) as havuz:
+        sonuc = list(havuz.map(lambda k: kaynak_oku(k, gorulen, bekle), cfg["kaynaklar"]))
+    return [h for yeni, _ in sonuc for h in yeni], [durum for _, durum in sonuc]
+
+def resimleri_tamamla(cfg, haberler, bekle=1.0):
+    """RSS'te fotoğrafı olmayan haberlerin sayfasını bir kez açıp paylaşım görselini alır.
+    resim: None = henüz bakılmadı, "" = bakıldı ama yok. Kaynaklar aynı anda, her sitenin sayfaları sırayla açılır."""
+    def kaynak_icin(k):
+        eksik = [h for h in haberler if h["kaynak"] == k["ad"] and h.get("resim") is None]
+        for h in sorted(eksik, key=lambda h: h["zaman"], reverse=True)[:k.get("en_fazla", 40)]:
+            time.sleep(bekle)
+            try:
+                metin = indir(h["link"]).decode("utf-8", "replace")
+                p = HaberSayfasi()
+                p.feed(metin)
+                h["resim"] = sayfa_resmi(p, metin, h["link"], k)
+            except urllib.error.HTTPError as e:
+                if e.code in (403, 429):  # site "dur" diyorsa üstelemeyelim
+                    return
+                h["resim"] = ""
+            except OSError:  # geçici sorun ya da robots.txt izni yok
+                continue
+            except Exception:
+                h["resim"] = ""
+    kaynaklar = [k for k in cfg["kaynaklar"] if k.get("aktif", True)]
+    with ThreadPoolExecutor(max_workers=max(1, len(kaynaklar))) as havuz:
+        list(havuz.map(kaynak_icin, kaynaklar))
 
 E = html.escape
+
+def resim_html(cfg, haberler, tembel=True):
+    """Haberlerden fotoğrafı olan ilkini gösterir; yoksa kaynağın adını taşıyan boş bir alan."""
+    adres = next((h["resim"] for h in haberler if h.get("resim")), "") if cfg.get("resim_goster", True) else ""
+    img = f'<img src="{E(adres)}" alt="" {"loading=lazy " if tembel else ""}decoding="async" onerror="this.remove()">' if adres else ""
+    return f'<span class="resim" data-ad="{E(haberler[0]["kaynak"])}">{img}</span>'
 
 def kimlik(g):
     return hashlib.sha256(g["haberler"][0]["link"].encode()).hexdigest()[:12]
@@ -288,23 +349,28 @@ def detay(cfg, g):
                   + f'<a class="git" href="{E(x["link"])}" rel="noopener" target="_blank">Haberin tamamı: {E(x["kaynak"])} ↗</a></article>')
     ust = (f"<span class=etiket>{tur}</span>" if tur else "") + E(" · ".join(bolgeleri_bul(" ".join(x["baslik"] for x in g["haberler"])))
           )
-    return doldur("detay.html", {"BASLIK": E(h["baslik"]), "AD": E(cfg["site_adi"]), "UST": ust, "KAYNAKLAR": bolum})
+    return doldur("detay.html", {"BASLIK": E(h["baslik"]), "AD": E(cfg["site_adi"]), "UST": ust, "KAYNAKLAR": bolum,
+                                  "RESIM": resim_html(cfg, g["haberler"], False) if cfg.get("resim_goster", True) and any(x.get("resim") for x in g["haberler"]) else ""})
 
-def kart(g):
+def kart(cfg, g, manset=False):
     h = g["haberler"][0]
-    tur = uyari_turu(h["baslik"])
-    son = max(x["zaman"] for x in g["haberler"]).astimezone(TZ)
+    son = max(x["zaman"] for x in g["haberler"])
     diger = "".join(f'<li><b>{E(x["kaynak"])}</b> <a href="{E(x["link"])}" rel="noopener" target="_blank">{E(x["baslik"])}</a></li>' for x in g["haberler"][1:])
-    return (f'<article data-uyari="{E(tur or "")}">'
-            f'<p class="ust">{f"<span class=etiket>{tur}</span>" if tur else ""}{E(h["kaynak"])} · {son:%d.%m %H:%M}</p>'
-            f'<h2><a href="haber/{kimlik(g)}.html">{E(h["baslik"])}</a></h2>'
-            + (f'<details><summary>{len(g["haberler"])-1} haber daha</summary><ul>{diger}</ul></details>' if diger else "")
-            + "</article>")
+    return kart_html(cfg, h, g["haberler"], kimlik(g), son, manset,
+                     f'<details><summary>{len(g["haberler"])-1} haber daha</summary><ul>{diger}</ul></details>' if diger else "")
 
-def kaynak_karti(h, sayfa_adi):
+def kaynak_karti(cfg, h, sayfa_adi, manset=False):
+    return kart_html(cfg, h, [h], sayfa_adi, h["zaman"], manset)
+
+def kart_html(cfg, h, resimler, sayfa_adi, zaman, manset, ek=""):
     tur = uyari_turu(h["baslik"])
-    return (f'<article><p class="ust">{f"<span class=etiket>{tur}</span>" if tur else ""}{h["zaman"].astimezone(TZ):%d.%m %H:%M}</p>'
-            f'<h2><a href="haber/{sayfa_adi}.html">{E(h["baslik"])}</a></h2></article>')
+    adres = f"haber/{sayfa_adi}.html"
+    ozet = kisalt(h["ozet"], 220) if manset and cfg.get("ozet_goster") else ""
+    return (f'<article{" class=manset" if manset else ""} data-uyari="{E(tur or "")}">'
+            f'<a href="{adres}" tabindex="-1" aria-hidden="true">{resim_html(cfg, resimler, not manset)}</a><div class="govde">'
+            f'<p class="ust">{f"<span class=etiket>{tur}</span>" if tur else ""}<b>{E(h["kaynak"])}</b> · {zaman.astimezone(TZ):%d.%m %H:%M}</p>'
+            f'<h2><a href="{adres}">{E(h["baslik"])}</a></h2>'
+            + (f'<p class="ozet">{E(ozet)}</p>' if ozet else "") + ek + "</div></article>")
 
 def kaynaklara_ayir(cfg, gruplar):
     """Her kaynağın bütün haberleri, yeniden eskiye; kaynaklar config.json sırasıyla, haberi olmayan kaynak yok."""
@@ -317,12 +383,12 @@ def kaynaklara_ayir(cfg, gruplar):
 def sayfa(cfg, gruplar, duyurular, simdi):
     kaynaklar = kaynaklara_ayir(cfg, gruplar)
     dugme = "".join(f'<button data-f="{E(ad)}">{E(ad)} <small>{len(l)}</small></button>' for ad, l in kaynaklar.items())
-    bolum = "".join(f'<section data-k="{E(ad)}" hidden>{"".join(kaynak_karti(h, s) for h, s in l)}</section>' for ad, l in kaynaklar.items())
+    bolum = "".join(f'<section data-k="{E(ad)}" hidden>{"".join(kaynak_karti(cfg, h, s, i == 0) for i, (h, s) in enumerate(l))}</section>' for ad, l in kaynaklar.items())
     duyuru = "".join(f'<li>{E(d["metin"])}</li>' for d in duyurular if d.get("bitis", "9999") >= f"{simdi:%Y-%m-%d}")
     deger = {
         "AD": E(cfg["site_adi"]), "SLOGAN": E(cfg["slogan"]), "KAYNAKLAR": dugme, "KAYNAK_HABERLERI": bolum,
         "DUYURU": f"<ul class=duyuru>{duyuru}</ul>" if duyuru else "",
-        "HABERLER": "".join(kart(g) for g in gruplar) or "<p>Şu an haber yok.</p>",
+        "HABERLER": "".join(kart(cfg, g, i == 0) for i, g in enumerate(gruplar)) or "<p>Şu an haber yok.</p>",
         "ZAMAN": f"{simdi:%d.%m.%Y %H:%M}",
     }
     return doldur("sablon.html", deger)
@@ -343,11 +409,18 @@ def arsiv_oku(dosya):
 
 def arsivle(yeni, dosya, sinir):
     """Kaynaklar yalnızca son haberleri verir; öncekileri kaybetmemek için birleştirip saklar."""
-    hepsi = {h["link"]: h for h in arsiv_oku(dosya) + yeni}
+    hepsi = {}
+    for h in arsiv_oku(dosya) + yeni:
+        if h.get("resim") is None:  # daha önce bulunan fotoğrafı koru
+            h = {**h, "resim": hepsi.get(h["link"], {}).get("resim")}
+        hepsi[h["link"]] = h
     kalan = [h for h in hepsi.values() if h["zaman"] > sinir]
-    dosya.parent.mkdir(exist_ok=True)
-    dosya.write_text(json.dumps([{**h, "zaman": h["zaman"].isoformat()} for h in kalan], ensure_ascii=False), "utf-8")
+    arsiv_yaz(kalan, dosya)
     return kalan
+
+def arsiv_yaz(haberler, dosya):
+    dosya.parent.mkdir(exist_ok=True)
+    dosya.write_text(json.dumps([{**h, "zaman": h["zaman"].isoformat()} for h in haberler], ensure_ascii=False), "utf-8")
 
 def uret(cfg, haberler, duyurular, cikti, simdi):
     sinir = simdi - timedelta(hours=cfg["saat_penceresi"])
@@ -374,6 +447,10 @@ if __name__ == "__main__":
         sys.exit("Hiçbir kaynağa ulaşılamadı; eski site korunuyor.")
     simdi = datetime.now(TZ)
     haberler = arsivle(haberler, arsiv, simdi - timedelta(hours=cfg["saat_penceresi"]))
+    if cfg.get("resim_goster", True):
+        resimleri_tamamla(cfg, haberler)
+        arsiv_yaz(haberler, arsiv)
+        print(f"{sum(bool(h.get('resim')) for h in haberler)}/{len(haberler)} haberin fotoğrafı var")
     hafta = simdi - timedelta(days=7)
     gorulen_dosya.write_text(json.dumps({l: z for l, z in gorulen.items() if datetime.fromisoformat(z) > hafta}), "utf-8")
     g = uret(cfg, haberler, duyurular, KOK / "public", simdi)
