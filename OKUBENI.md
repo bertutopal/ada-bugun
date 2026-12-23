@@ -32,6 +32,10 @@ adresi `config.json` içindeki `feed` alanına yaz. RSS'i olmayan kaynaktan izin
 
     [{"metin": "Duyuru metni", "bitis": "2026-12-24"}]
 
+## Döviz bandı ve nöbetçi eczaneler
+Üst banttaki döviz kurları (gişe) Sun Döviz'den, menüdeki nöbetçi eczaneler kteb.org'dan alınır; adresler `config.json` içinde `bant` altındadır.
+Birini kapatmak için adresini `""` yap. Eczane listesi bugüne ait değilse gösterilmez.
+
 ## Ayarlar
 - `ozet_goster`: haber sayfalarında kaynağın RSS özetini gösterir (`false` yaparsan yalnız başlık ve bağlantı kalır).
 - `resim_goster`: haber fotoğraflarını gösterir (`false` yaparsan hiç gösterilmez). Fotoğraflar kopyalanmaz, kaynağın

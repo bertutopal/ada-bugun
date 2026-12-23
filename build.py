@@ -323,7 +323,95 @@ def resimleri_tamamla(cfg, haberler, bekle=1.0):
     with ThreadPoolExecutor(max_workers=max(1, len(kaynaklar))) as havuz:
         list(havuz.map(kaynak_icin, kaynaklar))
 
+def baslik_yaz(s):
+    """BÜYÜK HARFLİ adı Türkçe kurallarla düzeltir: GİRNE -> Girne."""
+    return " ".join(k[:1].replace("i", "İ").upper() + k[1:] for k in kucult(s).split())
+
+def eczane_oku(metin, adres, simdi):
+    """KTEB'in günlük sayfasından nöbetçi eczaneler. Liste bugüne ait değilse hata verir."""
+    bolge, liste = "", []
+    for m in re.finditer(r">\s*([^<>]+?)\s+BÖLGESİ\s*<|<article\b[^>]*>(.*?)</article>", html.unescape(metin), re.S):
+        if m[1]:
+            bolge = baslik_yaz(m[1]).replace("Mağusa", "Gazimağusa").replace("Gazigazi", "Gazi")
+            continue
+        satir = [" ".join(x.split()) for x in re.sub(r"<[^>]+>", "\n", m[2]).split("\n") if x.strip()]
+        gun = next((x[:10] for x in satir if re.match(r"\d\d\.\d\d\.\d{4}", x)), "")
+        saat = next((x for x in satir if re.match(r"\d\d:\d\d", x)), "")
+        son = next((i for i, x in enumerate(satir) if x.startswith("KONUM")), len(satir))
+        if gun != f"{simdi:%d.%m.%Y}":
+            raise ValueError(f"nöbet listesi bugüne ait değil ({gun or 'tarih yok'})")
+        if not bolge or not saat:
+            raise ValueError("sayfa tasarımı değişmiş olabilir")
+        tel = [t.strip() for t in re.findall(r'href="tel:([^"]*\d[^"]*)"', m[2])]
+        konum = re.search(r'href="([^"]*PharmacyDetail[^"]*)"', m[2])
+        yer = satir[son - 1] if son else ""
+        liste.append({"bolge": bolge, "ad": baslik_yaz(satir[0]), "saat": saat, "tel": tel,
+                      "adres": "" if yer in tel or yer == saat else yer, "konum": urljoin(adres, konum[1]) if konum else adres})
+    if not liste:
+        raise ValueError("eczane bulunamadı; sayfa tasarımı değişmiş olabilir")
+    return {"gun": f"{simdi:%Y-%m-%d}", "liste": liste}
+
+def doviz_oku(metin, adres, simdi):
+    v = json.loads(metin)
+    kur = {}
+    for k in ("usd", "eur", "gbp"):
+        alis, satis = (float(v["gise"]["kur"][f"{k}_{y}"]) for y in ("alis", "satis"))
+        if not 0 < alis <= satis:
+            raise ValueError(f"{k} kuru geçersiz")
+        kur[k.upper()] = [alis, satis]
+    return {"gun": v["exra"]["update_time"][:10], "kur": kur}
+
+def bant_topla(cfg, dosya, simdi):
+    """Üst bandın verileri. Kaynak okunamazsa son kayıt, eskimemişse kullanılır: eczane yalnız aynı gün, döviz en çok 4 gün."""
+    eski = json.loads(dosya.read_text("utf-8")) if dosya.exists() else {}
+    sonuc, durum = {}, []
+    for ad, oku_, omur in (("eczane", eczane_oku, 0), ("doviz", doviz_oku, 4)):
+        if not (adres := cfg.get("bant", {}).get(ad)):
+            continue
+        try:
+            veri = oku_(indir(adres).decode("utf-8", "replace"), adres, simdi)
+            durum.append(f"OK    bant/{ad}")
+        except Exception as e:
+            veri = eski.get(ad)
+            durum.append(f"HATA  bant/{ad}: {e}")
+        if veri and veri["gun"] >= f"{simdi - timedelta(days=omur):%Y-%m-%d}":
+            sonuc[ad] = veri
+    dosya.parent.mkdir(exist_ok=True)
+    dosya.write_text(json.dumps(sonuc, ensure_ascii=False), "utf-8")
+    return sonuc, durum
+
 E = html.escape
+
+def gun_yaz(g):
+    return f"{g[8:10]}.{g[5:7]}.{g[:4]}"
+
+def bant_html(bant):
+    if not (d := (bant or {}).get("doviz")):
+        return ""
+    kurlar = "".join(f'<span><b>{k}</b> {a:.2f} / {b:.2f}</span>' for k, (a, b) in d["kur"].items())
+    return (f'<div class="bant"><div><span>Döviz <small>alış / satış</small></span>{kurlar}'
+            f'<a href="https://sundoviz.com/" rel="noopener" target="_blank">Sun Döviz · {gun_yaz(d["gun"])}</a></div></div>')
+
+def eczane_html(bant):
+    """Nöbetçi eczaneler kategorisi: (menü düğmesi, bölüm)."""
+    if not (e := (bant or {}).get("eczane")):
+        return "", ""
+    bolgeler = {}
+    for x in e["liste"]:
+        bolgeler.setdefault(x["bolge"], []).append(x)
+    ic = ""
+    for b, l in bolgeler.items():
+        ic += f"<h3>{E(b)}</h3><ul>"
+        for x in l:
+            tel = " · ".join(f'<a href="tel:{re.sub(r"[^0-9+]", "", t)}">{E(t)}</a>' for t in x["tel"])
+            ic += (f'<li><a href="{E(x["konum"])}" rel="noopener" target="_blank"><b>{E(x["ad"])}</b></a><br>{E(x["saat"])}'
+                   + (f" · {tel}" if tel else "") + (f'<br><small>{E(x["adres"])}</small>' if x["adres"] else "") + "</li>")
+        ic += "</ul>"
+    ktb = '<a href="https://kteb.org/dp/?lang=tr" rel="noopener" target="_blank">'
+    return (f'<button data-f="eczane">Nöbetçi eczaneler <small>{len(e["liste"])}</small></button>',
+            f'<section class="eczane" data-k="eczane" data-gun="{e["gun"]}" hidden><h2>Nöbetçi eczaneler <small>{gun_yaz(e["gun"])}</small></h2>'
+            f'<p class="eski" hidden>Bu liste {gun_yaz(e["gun"])} gününe ait. Bugünkü liste için {ktb}kteb.org</a> adresine bak.</p>'
+            f'<div class="bolgeler">{ic}</div><p>Kaynak: {ktb}Kıbrıs Türk Eczacılar Birliği</a>. Gitmeden önce telefonla doğrula.</p></section>')
 
 def resim_html(cfg, haberler, tembel=True):
     """Haberlerden fotoğrafı olan ilkini gösterir; yoksa kaynağın adını taşıyan boş bir alan."""
@@ -380,13 +468,14 @@ def kaynaklara_ayir(cfg, gruplar):
             sonuc.setdefault(h["kaynak"], []).append((h, kimlik(g)))
     return {ad: sorted(l, key=lambda x: x[0]["zaman"], reverse=True) for ad, l in sonuc.items() if l}
 
-def sayfa(cfg, gruplar, duyurular, simdi):
+def sayfa(cfg, gruplar, duyurular, simdi, bant=None):
     kaynaklar = kaynaklara_ayir(cfg, gruplar)
     dugme = "".join(f'<button data-f="{E(ad)}">{E(ad)} <small>{len(l)}</small></button>' for ad, l in kaynaklar.items())
     bolum = "".join(f'<section data-k="{E(ad)}" hidden>{"".join(kaynak_karti(cfg, h, s, i == 0) for i, (h, s) in enumerate(l))}</section>' for ad, l in kaynaklar.items())
     duyuru = "".join(f'<li>{E(d["metin"])}</li>' for d in duyurular if d.get("bitis", "9999") >= f"{simdi:%Y-%m-%d}")
     deger = {
         "AD": E(cfg["site_adi"]), "SLOGAN": E(cfg["slogan"]), "KAYNAKLAR": dugme, "KAYNAK_HABERLERI": bolum,
+        "BANT": bant_html(bant), "ECZANE_DUGME": eczane_html(bant)[0], "ECZANELER": eczane_html(bant)[1],
         "DUYURU": f"<ul class=duyuru>{duyuru}</ul>" if duyuru else "",
         "HABERLER": "".join(kart(cfg, g, i == 0) for i, g in enumerate(gruplar)) or "<p>Şu an haber yok.</p>",
         "ZAMAN": f"{simdi:%d.%m.%Y %H:%M}",
@@ -422,7 +511,7 @@ def arsiv_yaz(haberler, dosya):
     dosya.parent.mkdir(exist_ok=True)
     dosya.write_text(json.dumps([{**h, "zaman": h["zaman"].isoformat()} for h in haberler], ensure_ascii=False), "utf-8")
 
-def uret(cfg, haberler, duyurular, cikti, simdi):
+def uret(cfg, haberler, duyurular, cikti, simdi, bant=None):
     sinir = simdi - timedelta(hours=cfg["saat_penceresi"])
     tekil = {h["link"]: h for h in haberler if sinir < h["zaman"] <= simdi + timedelta(hours=1)}
     gruplar = grupla(tekil.values(), cfg["benzerlik_esigi"])
@@ -431,7 +520,7 @@ def uret(cfg, haberler, duyurular, cikti, simdi):
     shutil.copy(KOK / "stil.css", cikti / "stil.css")
     for g in gruplar:
         (cikti / "haber" / f"{kimlik(g)}.html").write_text(detay(cfg, g), "utf-8")
-    (cikti / "index.html").write_text(sayfa(cfg, gruplar, duyurular, simdi), "utf-8")
+    (cikti / "index.html").write_text(sayfa(cfg, gruplar, duyurular, simdi, bant), "utf-8")
     (cikti / "bulten.txt").write_text(bulten(cfg, gruplar, simdi), "utf-8")
     return gruplar
 
@@ -453,5 +542,7 @@ if __name__ == "__main__":
         print(f"{sum(bool(h.get('resim')) for h in haberler)}/{len(haberler)} haberin fotoğrafı var")
     hafta = simdi - timedelta(days=7)
     gorulen_dosya.write_text(json.dumps({l: z for l, z in gorulen.items() if datetime.fromisoformat(z) > hafta}), "utf-8")
-    g = uret(cfg, haberler, duyurular, KOK / "public", simdi)
+    bant, durum = bant_topla(cfg, KOK / "veri" / "bant.json", simdi)
+    print("\n".join(durum))
+    g = uret(cfg, haberler, duyurular, KOK / "public", simdi, bant)
     print(f"{len(g)} başlık yazıldı: public/index.html")

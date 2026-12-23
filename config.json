@@ -6,6 +6,10 @@
   "ozet_uzunlugu": 280,
   "saat_penceresi": 48,
   "benzerlik_esigi": 0.4,
+  "bant": {
+    "eczane": "https://kteb.org/dp/?lang=tr",
+    "doviz": "https://online.sundoviz.com/services/apirates.php?app=online"
+  },
   "kaynaklar": [
     {
       "ad": "Yenidüzen",

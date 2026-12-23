@@ -5,6 +5,19 @@ body{margin:0;background:var(--zemin);color:var(--yazi);font:16px/1.5 system-ui,
 a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}
 :focus-visible{outline:2px solid var(--vurgu);outline-offset:2px}
 
+.bant{background:#0a4f4b;color:#e9f5f3;font-size:.9rem}
+.bant>div{max-width:1320px;margin:auto;padding:8px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:2px 20px;font-variant-numeric:tabular-nums}
+.bant small{opacity:.85}.bant a{font-size:.8rem;opacity:.85}
+
+.eczane{display:block;background:var(--kart);border:1px solid var(--cizgi);border-radius:12px;padding:16px 20px;font-size:.92rem}
+.eczane h2{font-size:1.25rem;margin:0 0 12px}.eczane h2 small{font-size:.85rem;font-weight:400;color:var(--soluk)}
+.eczane h3{margin:0 0 6px;font-size:1rem;color:var(--vurgu);break-after:avoid}
+.eczane ul{list-style:none;padding:0;margin:0 0 16px}
+.eczane li{margin-bottom:10px;overflow-wrap:anywhere;break-inside:avoid}.eczane li small{color:var(--soluk)}
+.eczane p{margin:0;color:var(--soluk);font-size:.85rem}.eczane p a{text-decoration:underline}
+.eczane .eski{color:var(--yazi);font-size:1rem;margin-bottom:12px}
+.bolgeler{columns:240px;column-gap:28px}
+
 .tepe{background:var(--kart);border-bottom:1px solid var(--cizgi)}
 .tepe>div{max-width:1320px;margin:auto;padding:14px 16px;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 16px}
 .tepe h1{margin:0;font-size:1.7rem;line-height:1.2;color:var(--vurgu)}
