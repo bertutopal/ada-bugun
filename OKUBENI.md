@@ -14,7 +14,7 @@ adresi `config.json` içindeki `feed` alanına yaz. RSS'i olmayan kaynaktan izin
 ## İnternete koy (GitHub Pages)
 1. GitHub'da herkese açık bir depo aç ve bu klasörün tamamını (`.github` dahil) yükle.
 2. Settings > Pages > Source: **GitHub Actions**.
-3. Actions sekmesinden "Siteyi güncelle"yi çalıştır. Sonra yaklaşık 20 dakikada bir kendisi yenilenir
+3. Actions sekmesinden "Siteyi güncelle"yi çalıştır. Sonra yaklaşık 5 dakikada bir kendisi yenilenir
    (zamanlanmış çalışmalar gecikebilir).
 
 ## RSS'i olmayan kaynaklar
