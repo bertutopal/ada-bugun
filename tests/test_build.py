@@ -47,6 +47,52 @@ class Test(unittest.TestCase):
         self.assertIn('<button data-f="A">A <small>2</small></button>', s)
         self.assertNotIn('data-f="Girne"', s)
 
+class Resim(unittest.TestCase):
+    def test_rss_resmi(self):
+        def r(ic):
+            return build.oku(f'<rss xmlns:media="http://search.yahoo.com/mrss/"><item><title>A</title><link>https://x.test/1</link><pubDate>Wed, 23 Dec 2026 10:00:00 +0200</pubDate>{ic}</item></rss>', "X")[0]["resim"]
+        self.assertEqual(r('<enclosure url="http://x.test/a b.jpg" type="image/jpeg"/>'), "https://x.test/a%20b.jpg")
+        self.assertEqual(r('<media:content url="https://x.test/m.webp"/>'), "https://x.test/m.webp")
+        self.assertEqual(r('<description>&lt;p&gt;&lt;img width="1" src="/k.jpg"&gt;</description>'), "https://x.test/k.jpg")
+        self.assertIsNone(r('<enclosure url="https://x.test/ses.mp3" type="audio/mpeg"/>'))
+        self.assertIsNone(r('<enclosure url="javascript:alert(1)" type="image/png"/>'))
+
+    def test_tak_resmi(self):
+        import json
+        k = next(x for x in json.loads((build.KOK / "config.json").read_text("utf-8"))["kaynaklar"] if x["ad"] == "TAK")
+        m = '<img src="https://x.test/assets/images/logo.png"><img src="https://x.test/upload/news/1GRİP.jpg"\n class="img-fluid">'
+        bos = build.HaberSayfasi()
+        self.assertEqual(build.sayfa_resmi(bos, m, "https://x.test/1", k), "https://x.test/upload/news/1GR%C4%B0P.jpg")
+        self.assertEqual(build.sayfa_resmi(bos, '<img src="/assets/images/logo.png">', "https://x.test/1", k), "")
+
+    def test_havadis_resmi(self):
+        import json
+        k = next(x for x in json.loads((build.KOK / "config.json").read_text("utf-8"))["kaynaklar"] if x["ad"] == "Havadis")
+        p = build.HaberSayfasi()
+        m = '<img data-src="https://x.test/banner.png"><a class="post-image penci-x" href="https://x.test/f.jpg"><img></a>'
+        self.assertEqual(build.sayfa_resmi(p, m, "https://x.test/1", k), "https://x.test/f.jpg")
+        p.meta["og:image"] = "https://x.test/og.jpg"
+        self.assertEqual(build.sayfa_resmi(p, "<p>x</p>", "https://x.test/1", k), "https://x.test/og.jpg")
+
+    def test_tamamla_bir_kez_bakar(self):
+        from unittest import mock
+        a, b, c = h("Bir", "A"), h("İkiii", "A"), h("Üçüncü", "A"); c["resim"] = "https://x.test/var.jpg"
+        sayfa = {a["link"]: b'<meta property="og:image" content="/f.jpg">', b["link"]: b"<p>yok</p>"}
+        with mock.patch.object(build, "indir", side_effect=sayfa.__getitem__) as indir:
+            for _ in range(2):
+                build.resimleri_tamamla({"kaynaklar": [{"ad": "A"}]}, [a, b, c], bekle=0)
+            self.assertEqual(indir.call_count, 2)
+        self.assertEqual((a["resim"], b["resim"], c["resim"]), ("https://ornek.test/f.jpg", "", "https://x.test/var.jpg"))
+
+    def test_arsiv_resmi_korur_ve_kapatilir(self):
+        with tempfile.TemporaryDirectory() as d:
+            dosya = Path(d) / "veri" / "a.json"
+            build.arsivle([{**h("Haber", "A"), "resim": "https://x.test/f.jpg"}], dosya, SIMDI - timedelta(hours=48))
+            k = build.arsivle([{**h("Haber", "A"), "resim": None}], dosya, SIMDI - timedelta(hours=48))
+        self.assertEqual(k[0]["resim"], "https://x.test/f.jpg")
+        self.assertIn("f.jpg", build.resim_html({}, k))
+        self.assertNotIn("f.jpg", build.resim_html({"resim_goster": False}, k))
+
 class Ozet(unittest.TestCase):
     def test_wordpress(self):
         self.assertEqual(build.ozet_temizle('<p>Koşu yarın &#8217;başlıyor...</p>\n<p>The post <a href="x">K</a> appeared first on <a href="y">H</a>.</p>', "K"), "Koşu yarın ’başlıyor…")
