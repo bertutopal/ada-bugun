@@ -1,0 +1,70 @@
+{
+  "site_adi": "Ada Bugün",
+  "slogan": "Bugün seni ne etkiliyor?",
+  "ozet_goster": true,
+  "ozet_uzunlugu": 280,
+  "saat_penceresi": 48,
+  "benzerlik_esigi": 0.4,
+  "kaynaklar": [
+    {
+      "ad": "Yenidüzen",
+      "site": "https://www.yeniduzen.com/",
+      "feed": "https://www.yeniduzen.com/rss/"
+    },
+    {
+      "ad": "Gündem Kıbrıs",
+      "site": "https://www.gundemkibris.com/",
+      "feed": "https://www.gundemkibris.com/rss"
+    },
+    {
+      "ad": "Havadis",
+      "site": "https://www.havadiskibris.com/",
+      "feed": "https://www.havadiskibris.com/feed/"
+    },
+    {
+      "ad": "Kıbrıs Gazetesi",
+      "site": "https://kibrisgazetesi.com/",
+      "feed": "https://kibrisgazetesi.com/feed/"
+    },
+    {
+      "ad": "Kıbrıs Postası",
+      "site": "https://www.kibrispostasi.com/",
+      "haber_deseni": "/c\\d+-[^/]+/n\\d+-"
+    },
+    {
+      "ad": "Bugün Kıbrıs",
+      "site": "https://bugunkibris.com/",
+      "feed": "https://bugunkibris.com/feed/"
+    },
+    {
+      "ad": "Halkın Sesi",
+      "site": "https://www.halkinsesikibris.com/",
+      "feed": "https://www.halkinsesikibris.com/rss"
+    },
+    {
+      "ad": "Haber Kıbrıs",
+      "site": "https://haberkibris.com/",
+      "haber_deseni": "-\\d{4}-20\\d\\d-\\d\\d-\\d\\d\\.html$"
+    },
+    {
+      "ad": "TAK",
+      "site": "https://tak.gov.ct.tr/",
+      "haber_deseni": "/haber-detay/",
+      "siniflar": {
+        "baslik": "news-title-h1",
+        "zaman": "news-details-publish-date",
+        "metin": "bulk-content"
+      },
+      "ozetten_sil": "^[^:]{0,60}\\(TAK\\)\\s*:\\s*|İçeriğin devamı için abone olmanız gerekmektedir\\.?"
+    },
+    {
+      "ad": "BRT",
+      "site": "https://brtk.net/",
+      "feed": "",
+      "once_rss": true,
+      "haber_deseni": "^https://brtk\\.net/[^/?]+(-[^/?]+){3,}/?$",
+      "anahtar_basligi": "X-AdaBugun-Key",
+      "anahtar_env": "BRT_ANAHTAR"
+    }
+  ]
+}
